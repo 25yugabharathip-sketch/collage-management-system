@@ -1,0 +1,296 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives & Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedPrimaryAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == '25yugabharathi.p@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedPrimaryAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'studentId', 'department', 'year', 'role', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'studentId', 'department', 'year', 'role', 'createdAt'
+        ])
+        && isValidId(data.uid)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.studentId is string && data.studentId.size() >= 2 && data.studentId.size() <= 40
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 80
+        && data.year is string && data.year.size() >= 1 && data.year.size() <= 30
+        && data.role in ['student', 'admin']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'grantedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 160
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll([
+          'eventId', 'title', 'description', 'category', 'imageUrl',
+          'eventDate', 'startTime', 'endTime', 'venue', 'organizer',
+          'registrationDeadline', 'maxParticipants', 'registeredCount',
+          'status', 'isSample', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'eventId', 'title', 'description', 'category', 'imageUrl',
+          'eventDate', 'startTime', 'endTime', 'venue', 'organizer',
+          'registrationDeadline', 'maxParticipants', 'registeredCount',
+          'status', 'isSample', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.eventId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+        && data.category in ['Technical', 'Cultural', 'Sports', 'Workshop', 'Seminar', 'Hackathon']
+        && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 500
+        && data.eventDate is string && data.eventDate.size() >= 10 && data.eventDate.size() <= 20
+        && data.eventDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 20
+        && data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 20
+        && data.venue is string && data.venue.size() >= 2 && data.venue.size() <= 160
+        && data.organizer is string && data.organizer.size() >= 2 && data.organizer.size() <= 140
+        && data.registrationDeadline is string && data.registrationDeadline.size() >= 10 && data.registrationDeadline.size() <= 40
+        && data.maxParticipants is int && data.maxParticipants >= 1 && data.maxParticipants <= 50000
+        && data.registeredCount is int && data.registeredCount >= 0 && data.registeredCount <= data.maxParticipants
+        && data.status in ['draft', 'published', 'completed']
+        && data.isSample is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegistration(data) {
+      return data.keys().hasAll([
+          'registrationId', 'eventId', 'eventTitle', 'studentUid',
+          'studentName', 'studentId', 'studentEmail', 'department',
+          'year', 'phone', 'registrationDate', 'status', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'registrationId', 'eventId', 'eventTitle', 'studentUid',
+          'studentName', 'studentId', 'studentEmail', 'department',
+          'year', 'phone', 'registrationDate', 'status', 'updatedAt'
+        ])
+        && data.registrationId is string && data.registrationId.size() >= 4 && data.registrationId.size() <= 40
+        && data.registrationId.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.eventId)
+        && data.eventTitle is string && data.eventTitle.size() >= 3 && data.eventTitle.size() <= 140
+        && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 120
+        && data.studentId is string && data.studentId.size() >= 2 && data.studentId.size() <= 40
+        && data.studentEmail is string && data.studentEmail.size() >= 3 && data.studentEmail.size() <= 160
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 80
+        && data.year is string && data.year.size() >= 1 && data.year.size() <= 30
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24
+        && data.phone.matches('^[0-9+\\-\\s()]{7,24}$')
+        && data.registrationDate is timestamp
+        && data.status in ['confirmed', 'cancelled', 'attended']
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: users
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          incoming().role == 'student'
+          || (incoming().role == 'admin' && isVerifiedPrimaryAdmin())
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'studentId', 'department', 'year'])
+          )
+        );
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: admins
+    // -------------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid)
+        && isAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().uid == uid
+        && incoming().grantedAt == request.time;
+
+      allow update: if isValidId(uid)
+        && isAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().uid == existing().uid
+        && incoming().grantedAt == existing().grantedAt;
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: events
+    // -------------------------------------------------------------------------
+    match /events/{eventId} {
+      allow get: if isValidId(eventId)
+        && (resource.data.status in ['published', 'completed'] || isAdmin());
+
+      allow list: if resource.data.status in ['published', 'completed'] || isAdmin();
+
+      allow create: if isValidId(eventId)
+        && isAdmin()
+        && isValidEvent(incoming())
+        && incoming().eventId == eventId
+        && incoming().registeredCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(eventId)
+        && isSignedIn()
+        && isValidEvent(incoming())
+        && incoming().eventId == existing().eventId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            // Action: Student atomic seat reservation increment
+            existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['registeredCount', 'updatedAt'])
+            && incoming().registeredCount == existing().registeredCount + 1
+            && incoming().registeredCount <= existing().maxParticipants
+            && getAfter(/databases/$(database)/documents/registrations/$(eventId + '__' + request.auth.uid)).data.status == 'confirmed'
+          )
+          || (
+            // Action: Student atomic seat release decrement on cancellation
+            existing().status == 'published'
+            && existing().registeredCount > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['registeredCount', 'updatedAt'])
+            && incoming().registeredCount == existing().registeredCount - 1
+            && getAfter(/databases/$(database)/documents/registrations/$(eventId + '__' + request.auth.uid)).data.status == 'cancelled'
+          )
+        );
+
+      allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: registrations
+    // -------------------------------------------------------------------------
+    match /registrations/{docId} {
+      allow get: if isValidId(docId)
+        && isSignedIn()
+        && (resource.data.studentUid == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn()
+        && (resource.data.studentUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(docId)
+        && isSignedIn()
+        && isValidRegistration(incoming())
+        && incoming().studentUid == request.auth.uid
+        && docId == (incoming().eventId + '__' + request.auth.uid)
+        && incoming().status == 'confirmed'
+        && incoming().registrationDate == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/events/$(incoming().eventId))
+        && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.status == 'published'
+        && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.registeredCount < get(/databases/$(database)/documents/events/$(incoming().eventId)).data.maxParticipants
+        && getAfter(/databases/$(database)/documents/events/$(incoming().eventId)).data.registeredCount == get(/databases/$(database)/documents/events/$(incoming().eventId)).data.registeredCount + 1;
+
+      allow update: if isValidId(docId)
+        && isSignedIn()
+        && isValidRegistration(incoming())
+        && incoming().registrationId == existing().registrationId
+        && incoming().eventId == existing().eventId
+        && incoming().studentUid == existing().studentUid
+        && incoming().registrationDate == existing().registrationDate
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            // Action: Student cancels their confirmed registration
+            existing().studentUid == request.auth.uid
+            && existing().status == 'confirmed'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && get(/databases/$(database)/documents/events/$(existing().eventId)).data.status == 'published'
+            && getAfter(/databases/$(database)/documents/events/$(existing().eventId)).data.registeredCount == get(/databases/$(database)/documents/events/$(existing().eventId)).data.registeredCount - 1
+          )
+          || (
+            // Action: Student re-activates a previously cancelled registration
+            existing().studentUid == request.auth.uid
+            && existing().status == 'cancelled'
+            && incoming().status == 'confirmed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'phone', 'studentName', 'studentId', 'department', 'year', 'updatedAt'])
+            && get(/databases/$(database)/documents/events/$(existing().eventId)).data.status == 'published'
+            && get(/databases/$(database)/documents/events/$(existing().eventId)).data.registeredCount < get(/databases/$(database)/documents/events/$(existing().eventId)).data.maxParticipants
+            && getAfter(/databases/$(database)/documents/events/$(existing().eventId)).data.registeredCount == get(/databases/$(database)/documents/events/$(existing().eventId)).data.registeredCount + 1
+          )
+        );
+
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+  }
+}
